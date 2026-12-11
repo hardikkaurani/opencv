@@ -1683,4 +1683,130 @@ INSTANTIATE_TEST_CASE_P(/**/, Test_GatherND_Int, Combine(
     dnnBackendsAndTargets()
 ));
 
+// Regression test for int8 Softmax division by zero (vsum == 0)
+// When all input values are very negative, exp(x) underflows to zero, causing vsum == 0
+typedef testing::TestWithParam<tuple<Backend, Target> > Test_SoftmaxInt8_DivZero;
+TEST_P(Test_SoftmaxInt8_DivZero, regression_divide_by_zero)
+{
+    const int backendId = get<0>(GetParam());
+    const int targetId = get<1>(GetParam());
+
+    // Create input with very negative values that will underflow to zero in lookup table
+    // The lookup table uses exp(input_sc * (i - 127)) where i is int8 (-128 to 127)
+    // For i = -128, x = input_sc * (-128 - 127) = input_sc * (-255)
+    // With default input_sc, this can easily underflow
+    Mat input(1, 16, CV_8S);
+    input.setTo(scalar<int8_t>(-128)); // Most negative int8 value
+
+    LayerParams lp;
+    lp.type = "SoftmaxInt8";
+    lp.name = "softmaxInt8";
+
+    // Set quantization parameters
+    // input_scale * (value - 127) where value is int8 (-128 to 127)
+    // For -128: input_scale * (-255) should underflow exp() to 0
+    lp.set("input_scale", 0.1f);
+    lp.set("input_zeropoint", 127);
+    lp.set("scales", 1.0f);
+    lp.set("zeropoints", 0);
+    lp.set("axis", 1);
+
+    Net net;
+    net.addLayerToPrev(lp.name, lp.type, lp);
+    net.setPreferableBackend(backendId);
+    net.setPreferableTarget(targetId);
+    net.setInput(input);
+
+    // Should not crash, and output should be uniform at zero point
+    Mat out = net.forward();
+    EXPECT_EQ(out.type(), CV_8S);
+    EXPECT_EQ(out.size, input.size);
+
+    // All outputs should be the zero point (0 in this case)
+    for (int i = 0; i < out.total(); ++i)
+    {
+        EXPECT_EQ(out.at<int8_t>(i), static_cast<int8_t>(0)) << "Output at index " << i << " should be zero point";
+    }
+}
+
+// Same test for log_softmax variant
+TEST_P(Test_SoftmaxInt8_DivZero, regression_log_softmax_divide_by_zero)
+{
+    const int backendId = get<0>(GetParam());
+    const int targetId = get<1>(GetParam());
+
+    Mat input(1, 16, CV_8S);
+    input.setTo(scalar<int8_t>(-128));
+
+    LayerParams lp;
+    lp.type = "SoftmaxInt8";
+    lp.name = "softmaxInt8";
+    lp.set("input_scale", 0.1f);
+    lp.set("input_zeropoint", 127);
+    lp.set("scales", 1.0f);
+    lp.set("zeropoints", 0);
+    lp.set("axis", 1);
+    lp.set("log_softmax", true);
+
+    Net net;
+    net.addLayerToPrev(lp.name, lp.type, lp);
+    net.setPreferableBackend(backendId);
+    net.setPreferableTarget(targetId);
+    net.setInput(input);
+
+    // Should not crash
+    Mat out = net.forward();
+    EXPECT_EQ(out.type(), CV_8S);
+    EXPECT_EQ(out.size, input.size);
+
+    // All outputs should be the zero point
+    for (int i = 0; i < out.total(); ++i)
+    {
+        EXPECT_EQ(out.at<int8_t>(i), static_cast<int8_t>(0)) << "Output at index " << i << " should be zero point";
+    }
+}
+
+// Test for float output (with dequantization)
+typedef testing::TestWithParam<tuple<Backend, Target> > Test_SoftmaxInt8OutputFloat_DivZero;
+TEST_P(Test_SoftmaxInt8OutputFloat_DivZero, regression_divide_by_zero)
+{
+    const int backendId = get<0>(GetParam());
+    const int targetId = get<1>(GetParam());
+
+    Mat input(1, 16, CV_8S);
+    input.setTo(scalar<int8_t>(-128));
+
+    LayerParams lp;
+    lp.type = "SoftmaxInt8";
+    lp.name = "softmaxInt8";
+    lp.set("input_scale", 0.1f);
+    lp.set("input_zeropoint", 127);
+    lp.set("scales", 1.0f);
+    lp.set("zeropoints", 0);
+    lp.set("axis", 1);
+
+    Net net;
+    net.addLayerToPrev(lp.name, lp.type, lp);
+    net.setPreferableBackend(backendId);
+    net.setPreferableTarget(targetId);
+    net.setInput(input);
+
+    // Output is float due to fused dequantization
+    Mat out = net.forward();
+    EXPECT_EQ(out.type(), CV_32F);
+    EXPECT_EQ(out.size, input.size);
+
+    // All outputs should be 0
+    for (int i = 0; i < out.total(); ++i)
+    {
+        EXPECT_FLOAT_EQ(out.at<float>(i), 0.f) << "Output at index " << i << " should be 0";
+    }
+}
+
+INSTANTIATE_TEST_CASE_P(/**/, Test_SoftmaxInt8_DivZero,
+    dnnBackendsAndTargets(false, false, true, false, false, false, false, false));
+
+INSTANTIATE_TEST_CASE_P(/**/, Test_SoftmaxInt8OutputFloat_DivZero,
+    dnnBackendsAndTargets(false, false, true, false, false, false, false, false));
+
 }} // namespace
