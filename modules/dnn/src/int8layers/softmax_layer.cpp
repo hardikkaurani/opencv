@@ -269,10 +269,13 @@ public:
                     vsum += table[idx];
                 }
 
-                // FIXME: avoid divide by vsum==0
-
                 x = p_src + i * D_;
-                if (with_log) {
+                if (vsum == 0) {
+                    // All exp values underflowed to zero, produce uniform output at zero point
+                    for (int j = 0; j < D_; ++j) {
+                        *y++ = static_cast<int8_t>(y_zero_point_);
+                    }
+                } else if (with_log) {
                     for (int j = 0; j < D_; ++j) {
                         const uint8_t idx = uint8_t((*x++) + 128);
                         const float v = table[idx];
@@ -339,10 +342,13 @@ public:
                     vsum += table[idx];
                 }
 
-                // FIXME: avoid divide by vsum==0
-
                 x = p_src + i * D_;
-                if (with_log) {
+                if (vsum == 0) {
+                    // All exp values underflowed to zero, produce zeros
+                    for (int j = 0; j < D_; ++j) {
+                        *y++ = 0.f;
+                    }
+                } else if (with_log) {
                     for (int j = 0; j < D_; ++j) {
                         const uint8_t idx = uint8_t((*x++) + 128);
                         const float v = table[idx];
